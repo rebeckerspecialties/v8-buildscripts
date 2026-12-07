@@ -23,7 +23,7 @@ Usage: $(basename "$0") --abi <abi> [--v8-dir <path>] [--ndk-root <path>]
                         [--cc-wrapper <bin>] [-- <ninja args>]
 
   --abi <abi>         armeabi-v7a | arm64-v8a | x86 | x86_64
-  --profile <name>    default | intl | intl-a73 (arm64 with CRC and crypto)
+  --profile <name>    default | intl | intl-a73 (arm64 A73 -Oz) | intl-speed (arm64 -O2)
   --v8-dir <path>     V8 sources (default: $V8_DIR)
   --ndk-root <path>   NDK to build against; must be the same one the runtime is
                       built with. Defaults to \$ANDROID_NDK_ROOT.
@@ -133,16 +133,20 @@ OUTFOLDER="out.gn/android-$CPU-release"
 DIST="$ROOT_DIR/dist/android-$ABI"
 case "$PROFILE" in
     default) ;;
-    intl|intl-a73)
-        if [[ "$PROFILE" == intl-a73 && "$CPU" != arm64 ]]; then
-            echo "intl-a73 requires arm64-v8a" >&2
+    intl|intl-a73|intl-speed)
+        if [[ ("$PROFILE" == intl-a73 || "$PROFILE" == intl-speed) && "$CPU" != arm64 ]]; then
+            echo "$PROFILE requires arm64-v8a" >&2
             exit 1
         fi
         GN_ARGS="${GN_ARGS/use_thin_lto=false/use_thin_lto=true}"
         GN_ARGS="${GN_ARGS/v8_enable_i18n_support=false/v8_enable_i18n_support=true}"
         GN_ARGS="${GN_ARGS/default_min_sdk_version=21/default_min_sdk_version=29}"
-        GN_ARGS="$GN_ARGS optimize_for_size=true v8_jitless=false v8_generate_external_defines_header=true v8_monolithic_for_shared_library=true"
-        if [[ "$PROFILE" == intl-a73 ]]; then GN_ARGS="$GN_ARGS android_tune_cortex_a73=true"; fi
+        if [[ "$PROFILE" == intl-speed ]]; then
+            GN_ARGS="$GN_ARGS optimize_for_size=false v8_jitless=false v8_generate_external_defines_header=true v8_monolithic_for_shared_library=true"
+        else
+            GN_ARGS="$GN_ARGS optimize_for_size=true v8_jitless=false v8_generate_external_defines_header=true v8_monolithic_for_shared_library=true"
+            if [[ "$PROFILE" == intl-a73 ]]; then GN_ARGS="$GN_ARGS android_tune_cortex_a73=true"; fi
+        fi
         OUTFOLDER="$OUTFOLDER-$PROFILE"
         DIST="$DIST-$PROFILE"
         ;;
