@@ -23,7 +23,7 @@ Usage: $(basename "$0") --abi <abi> [--v8-dir <path>] [--ndk-root <path>]
                         [--cc-wrapper <bin>] [-- <ninja args>]
 
   --abi <abi>         armeabi-v7a | arm64-v8a | x86 | x86_64
-  --profile <name>    default | intl | intl-a73 (arm64 A73 -Oz) | intl-speed (arm64 -O2)
+  --profile <name>    default | intl | intl-a73 (arm64 A73 -Os) | intl-speed (arm64 -O2) | intl-universal (arm64 -Os + ThinLTO tuning)
   --v8-dir <path>     V8 sources (default: $V8_DIR)
   --ndk-root <path>   NDK to build against; must be the same one the runtime is
                       built with. Defaults to \$ANDROID_NDK_ROOT.
@@ -133,8 +133,8 @@ OUTFOLDER="out.gn/android-$CPU-release"
 DIST="$ROOT_DIR/dist/android-$ABI"
 case "$PROFILE" in
     default) ;;
-    intl|intl-a73|intl-speed)
-        if [[ ("$PROFILE" == intl-a73 || "$PROFILE" == intl-speed) && "$CPU" != arm64 ]]; then
+    intl|intl-a73|intl-speed|intl-universal)
+        if [[ ("$PROFILE" == intl-a73 || "$PROFILE" == intl-speed || "$PROFILE" == intl-universal) && "$CPU" != arm64 ]]; then
             echo "$PROFILE requires arm64-v8a" >&2
             exit 1
         fi
@@ -170,8 +170,20 @@ if [[ "$PROFILE" == default ]]; then
 else
     # Resolve bitcode with the compiler that produced it, not the embedder's NDK.
     tools=third_party/llvm-build/Release+Asserts/bin
+    LTO_FLAGS=()
+    if [[ "$PROFILE" == intl-universal ]]; then
+        # Universal ARM64 profile: keep cold ICU at -Os (via optimize_for_size=true)
+        # and V8 core at -O2 (via v8/BUILD.gn), while capping ThinLTO cross-module
+        # importing and loop unrolling and splitting cold blocks to protect 32 KB
+        # L1i / BTB on Cortex-A73 (Quest 1) and 1 GB RAM devices without hurting XR2.
+        LTO_FLAGS=(
+            --mllvm=-import-instr-limit=30
+            --mllvm=-hot-cold-split=true
+            --mllvm=-unroll-threshold=75
+        )
+    fi
     "$tools/ld.lld" -r --whole-archive "$OUTFOLDER/obj/libv8_monolith.a" \
-        --no-whole-archive -o "$OUTFOLDER/v8_monolith.o"
+        --no-whole-archive "${LTO_FLAGS[@]}" -o "$OUTFOLDER/v8_monolith.o"
     "$tools/llvm-ar" rcs "$OUTFOLDER/libv8_monolith.a" "$OUTFOLDER/v8_monolith.o"
     cp "$OUTFOLDER/libv8_monolith.a" "$DIST/lib/"
 fi
